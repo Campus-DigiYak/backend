@@ -1,25 +1,27 @@
 name: Backend CI (Java 25 + Spring Boot 4)
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main]
 
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    build-and-test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
 
-      - name: Set up Java 25 (Temurin)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "25"
+            - name: Set up Java 25 (Temurin)
+              uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: "25"
 
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+            - name: Setup Gradle cache
+              uses: gradle/actions/setup-gradle@v4
 
-      - name: Compile & Run Tests (including Spring Modulith verification)
-        run: ./gradlew test --no-daemon
+            - name: Compile & Run Tests (including Spring Modulith verification)
+              run: |
+                  chmod +x gradlew
+                  ./gradlew test --no-daemon
