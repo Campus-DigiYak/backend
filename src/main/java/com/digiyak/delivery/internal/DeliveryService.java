@@ -1,5 +1,7 @@
 package com.digiyak.delivery.internal;
 
+import com.digiyak.campus.CampusModuleApi;
+import com.digiyak.campus.CampusModuleApi.DeliveryQuote;
 import com.digiyak.delivery.DeliveryModuleApi;
 import com.digiyak.delivery.api.DeliveryDtos.CreateDeliveryRequest;
 import com.digiyak.delivery.api.DeliveryDtos.DeliveryHistoryResponse;
@@ -19,7 +21,6 @@ import com.digiyak.identity.IdentityModuleApi;
 import com.digiyak.identity.IdentityModuleApi.UserDeliveryEligibility;
 import com.digiyak.shared.ApiException;
 import com.digiyak.shared.AuthenticatedUser;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -50,23 +51,23 @@ public class DeliveryService implements DeliveryModuleApi {
     private final DeliveryStatusHistoryRepository historyRepository;
     private final PaymentLinkService paymentLinkService;
     private final IdentityModuleApi identityModuleApi;
+    private final CampusModuleApi campusModuleApi;
     private final ApplicationEventPublisher eventPublisher;
-    private final int defaultPlatformCutBps;
 
     public DeliveryService(
             DeliveryRequestRepository deliveryRequestRepository,
             DeliveryStatusHistoryRepository historyRepository,
             PaymentLinkService paymentLinkService,
             IdentityModuleApi identityModuleApi,
-            ApplicationEventPublisher eventPublisher,
-            @Value("${digiyak.economics.default-platform-cut-bps:1500}") int defaultPlatformCutBps
+            CampusModuleApi campusModuleApi,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.deliveryRequestRepository = deliveryRequestRepository;
         this.historyRepository = historyRepository;
         this.paymentLinkService = paymentLinkService;
         this.identityModuleApi = identityModuleApi;
+        this.campusModuleApi = campusModuleApi;
         this.eventPublisher = eventPublisher;
-        this.defaultPlatformCutBps = defaultPlatformCutBps;
     }
 
     public DeliveryResponse createDelivery(
@@ -99,6 +100,20 @@ public class DeliveryService implements DeliveryModuleApi {
                     "Pay-After-Delivery and Physical Cash are restricted due to repeated no-shows; please use MoMo Prepaid");
         }
 
+        if (!req.campusId().equals(eligibility.campusId())) {
+            throw ApiException.forbidden("DELIVERY_CAMPUS_MISMATCH", "Deliveries must be created in your registered service area");
+        }
+        campusModuleApi.validateDeliveryLocations(
+                req.campusId(),
+                req.pickupLandmarkId(), req.pickupLat(), req.pickupLng(), req.pickupZoneId(),
+                req.dropoffLandmarkId(), req.dropoffLat(), req.dropoffLng(), req.dropoffZoneId()
+        );
+        DeliveryQuote quote = campusModuleApi.quote(req.campusId(), req.pickupLandmarkId(), req.dropoffLandmarkId());
+        if (quote.deliveryFeePesewas() != req.deliveryFeePesewas()) {
+            throw ApiException.conflict("DELIVERY_QUOTE_CHANGED",
+                    "The delivery price changed. Refresh the quote before placing your request.");
+        }
+
         DeliveryRequest created = DeliveryRequest.create(
                 req.campusId(),
                 actor.userId(),
@@ -124,7 +139,7 @@ public class DeliveryService implements DeliveryModuleApi {
                 req.paymentMethod(),
                 req.paymentTiming(),
                 req.deliveryFeePesewas(),
-                defaultPlatformCutBps,
+                quote.platformCutBps(),
                 idempotencyKey
         );
 
@@ -230,6 +245,39 @@ public class DeliveryService implements DeliveryModuleApi {
                 r.getRunnerPayoutPesewas(),
                 r.getPlatformCutPesewas()
         );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OpenDelivery> listOpenDeliveries(UUID campusId) {
+        return deliveryRequestRepository.findByCampusIdAndStatusOrderByCreatedAtDesc(
+                        campusId,
+                        DeliveryStatus.FINDING_RUNNER,
+                        Pageable.unpaged()
+                )
+                .map(request -> new OpenDelivery(
+                        request.getId(),
+                        request.getTrackingCode(),
+                        request.getCampusId(),
+                        request.getSource().name(),
+                        request.getPackageCategory().name(),
+                        request.getPackageDescription(),
+                        request.getPaymentMethod().name(),
+                        request.getStatus().name(),
+                        request.getDeliveryFeePesewas(),
+                        request.getRunnerPayoutPesewas(),
+                        request.getPlatformCutPesewas(),
+                        request.getPickupLabel(),
+                        request.getPickupLat(),
+                        request.getPickupLng(),
+                        request.getDropoffLabel(),
+                        request.getDropoffLat(),
+                        request.getDropoffLng(),
+                        request.getRecipientName(),
+                        request.getRecipientPhone(),
+                        request.getCreatedAt()
+                ))
+                .getContent();
     }
 
     @Override

@@ -3,6 +3,9 @@ package com.digiyak.delivery;
 import com.digiyak.delivery.domain.DeliveryEnums.DeliveryStatus;
 import com.digiyak.delivery.domain.DeliveryEnums.PaymentMethod;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -16,6 +19,8 @@ import java.util.UUID;
 public interface DeliveryModuleApi {
 
     DeliverySummary getSummary(UUID deliveryRequestId);
+
+    List<OpenDelivery> listOpenDeliveries(UUID campusId);
 
     /** Called by Finance once MoMo Prepaid or Pay-After-Delivery webhook confirms payment. */
     void markPaymentConfirmed(UUID deliveryRequestId, UUID actorUserId, String paymentReference);
@@ -58,6 +63,30 @@ public interface DeliveryModuleApi {
             UUID deliveryRequestId,
             String shortCode,
             long amountPesewas
+    ) {
+    }
+
+    record OpenDelivery(
+            UUID id,
+            String trackingCode,
+            UUID campusId,
+            String source,
+            String packageCategory,
+            String packageDescription,
+            String paymentMethod,
+            String status,
+            long deliveryFeePesewas,
+            long runnerPayoutPesewas,
+            long platformCutPesewas,
+            String pickupLabel,
+            BigDecimal pickupLat,
+            BigDecimal pickupLng,
+            String dropoffLabel,
+            BigDecimal dropoffLat,
+            BigDecimal dropoffLng,
+            String recipientName,
+            String recipientPhone,
+            Instant createdAt
     ) {
     }
 }

@@ -33,12 +33,13 @@ spring:
                 jdbc:
                     time_zone: UTC
 
-    # Flyway executes versioned SQL migrations per module schema in deterministic order (V1..V8)
+    # Flyway executes versioned SQL migrations per module schema in deterministic order.
     flyway:
         enabled: true
         locations: classpath:db/migration
         schemas: public,identity,campus,delivery,dispatch,finance,modulith
         default-schema: public
+        create-schemas: true
 
     data:
         redis:
