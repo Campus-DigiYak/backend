@@ -100,15 +100,18 @@ public class DeliveryService implements DeliveryModuleApi {
                     "Pay-After-Delivery and Physical Cash are restricted due to repeated no-shows; please use MoMo Prepaid");
         }
 
-        if (!req.campusId().equals(eligibility.campusId())) {
-            throw ApiException.forbidden("DELIVERY_CAMPUS_MISMATCH", "Deliveries must be created in your registered service area");
-        }
         campusModuleApi.validateDeliveryLocations(
                 req.campusId(),
                 req.pickupLandmarkId(), req.pickupLat(), req.pickupLng(), req.pickupZoneId(),
                 req.dropoffLandmarkId(), req.dropoffLat(), req.dropoffLng(), req.dropoffZoneId()
         );
-        DeliveryQuote quote = campusModuleApi.quote(req.campusId(), req.pickupLandmarkId(), req.dropoffLandmarkId());
+        DeliveryQuote quote = campusModuleApi.quote(
+                req.campusId(),
+                req.pickupLandmarkId(), req.dropoffLandmarkId(),
+                req.pickupLat(), req.pickupLng(),
+                req.dropoffLat(), req.dropoffLng(),
+                req.weightKg()
+        );
         if (quote.deliveryFeePesewas() != req.deliveryFeePesewas()) {
             throw ApiException.conflict("DELIVERY_QUOTE_CHANGED",
                     "The delivery price changed. Refresh the quote before placing your request.");

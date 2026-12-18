@@ -4,11 +4,22 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
- * Public campus contract used by Delivery to validate service-area locations and server-priced quotes.
+ * Public service-area contract used by Delivery to validate locations and calculate server-priced quotes.
  */
 public interface CampusModuleApi {
 
     DeliveryQuote quote(UUID campusId, UUID pickupLandmarkId, UUID dropoffLandmarkId);
+
+    DeliveryQuote quote(
+            UUID campusId,
+            UUID pickupLandmarkId,
+            UUID dropoffLandmarkId,
+            BigDecimal pickupLat,
+            BigDecimal pickupLng,
+            BigDecimal dropoffLat,
+            BigDecimal dropoffLng,
+            Double weightKg
+    );
 
     void validateDeliveryLocations(
             UUID campusId,

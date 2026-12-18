@@ -43,11 +43,10 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/auth/**").permitAll()
+                        .requestMatchers("/api/v1/auth/**", "/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/pay/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/deliveries/track/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/deliveries/track/**", "/api/v1/stream/deliveries/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/campuses", "/api/v1/campuses/**").permitAll()
-                        .requestMatchers("/api/v1/dispatch/assignments/**").hasRole("RUNNER")
                         .requestMatchers("/api/v1/webhooks/**", "/api/v1/payments/mock/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/api/v1/super-admin/**").hasRole("SUPER_ADMIN")

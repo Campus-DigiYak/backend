@@ -59,7 +59,8 @@ public final class DeliveryDtos {
 
             @NotNull PaymentMethod paymentMethod,
             PaymentTiming paymentTiming,
-            @Positive long deliveryFeePesewas
+            @Positive long deliveryFeePesewas,
+            Double weightKg
     ) {
     }
 

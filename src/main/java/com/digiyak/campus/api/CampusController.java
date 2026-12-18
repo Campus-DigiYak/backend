@@ -54,11 +54,12 @@ public class CampusController {
             @RequestParam(required = false) BigDecimal pickupLat,
             @RequestParam(required = false) BigDecimal pickupLng,
             @RequestParam(required = false) BigDecimal dropoffLat,
-            @RequestParam(required = false) BigDecimal dropoffLng
+            @RequestParam(required = false) BigDecimal dropoffLng,
+            @RequestParam(required = false) Double weightKg
     ) {
-        return campusService.quote(
+        return campusService.quoteResponse(
                 campusId, pickupLandmarkId, dropoffLandmarkId,
-                pickupLat, pickupLng, dropoffLat, dropoffLng
+                pickupLat, pickupLng, dropoffLat, dropoffLng, weightKg
         );
     }
 }

@@ -76,14 +76,15 @@ public class CampusService implements CampusModuleApi {
         return jdbcTemplate.query(sql, CampusService::mapLandmark, campusId, category);
     }
 
-    public QuoteResponse quote(
+    public QuoteResponse quoteResponse(
             UUID campusId,
             UUID pickupLandmarkId,
             UUID dropoffLandmarkId,
             BigDecimal pickupLat,
             BigDecimal pickupLng,
             BigDecimal dropoffLat,
-            BigDecimal dropoffLng
+            BigDecimal dropoffLng,
+            Double weightKg
     ) {
         Campus campus = requireActiveCampus(campusId);
         if (pickupLandmarkId != null && pickupLandmarkId.equals(dropoffLandmarkId)) {
@@ -96,40 +97,49 @@ public class CampusService implements CampusModuleApi {
                 dropoff.latitude().doubleValue(), dropoff.longitude().doubleValue()
         ));
 
-        FeeRule rule = null;
-        if (pickup.zoneId() != null && dropoff.zoneId() != null) {
-            List<FeeRule> rules = jdbcTemplate.query(
-                    """
-                    SELECT delivery_fee_pesewas, estimated_walk_minutes
-                    FROM campus.zone_fee_rules
-                    WHERE campus_id = ? AND from_zone_id = ? AND to_zone_id = ? AND active = TRUE
-                    """,
-                    (rs, rowNum) -> new FeeRule(
-                            rs.getLong("delivery_fee_pesewas"),
-                            rs.getInt("estimated_walk_minutes")
-                    ),
-                    campusId, pickup.zoneId(), dropoff.zoneId()
-            );
-            if (!rules.isEmpty()) {
-                rule = rules.get(0);
-            }
+        if (distanceMeters < 10) {
+            throw ApiException.badRequest("SAME_DELIVERY_LOCATION", "Pickup and drop-off locations must be different");
         }
 
-        long fee = rule != null ? rule.feePesewas() : Math.max(300, 300 + ((distanceMeters + 99) / 100) * 10);
-        int walkMinutes = rule != null ? rule.walkMinutes() : (int) Math.max(1, (distanceMeters + 69) / 70);
+        double distanceKm = distanceMeters / 1000.0;
+        double effectiveWeightKg = (weightKg != null && weightKg > 0) ? weightKg : 1.0;
+
+        long baseFeePesewas = 800L; // GHS 8.00 base fare
+        long distanceFeePesewas = Math.round(distanceKm * 250.0); // GHS 2.50 per km
+        long weightFeePesewas = Math.round(Math.max(0.0, effectiveWeightKg - 1.0) * 200.0); // GHS 2.00 per kg above 1kg
+        long fee = Math.max(800L, baseFeePesewas + distanceFeePesewas + weightFeePesewas);
+
+        int estimatedMinutes = Math.max(5, (int) Math.ceil(distanceKm / 0.4));
         long platformCut = Math.round(fee * campus.getPlatformCutBps() / 10000.0);
         return new QuoteResponse(
                 fee,
                 fee - platformCut,
                 platformCut,
-                walkMinutes,
+                estimatedMinutes,
                 distanceMeters
         );
     }
 
     @Override
     public DeliveryQuote quote(UUID campusId, UUID pickupLandmarkId, UUID dropoffLandmarkId) {
-        QuoteResponse quote = quote(campusId, pickupLandmarkId, dropoffLandmarkId, null, null, null, null);
+        return quote(campusId, pickupLandmarkId, dropoffLandmarkId, null, null, null, null, 1.0);
+    }
+
+    @Override
+    public DeliveryQuote quote(
+            UUID campusId,
+            UUID pickupLandmarkId,
+            UUID dropoffLandmarkId,
+            BigDecimal pickupLat,
+            BigDecimal pickupLng,
+            BigDecimal dropoffLat,
+            BigDecimal dropoffLng,
+            Double weightKg
+    ) {
+        QuoteResponse quote = quoteResponse(
+                campusId, pickupLandmarkId, dropoffLandmarkId,
+                pickupLat, pickupLng, dropoffLat, dropoffLng, weightKg
+        );
         return new DeliveryQuote(
                 quote.deliveryFeePesewas(),
                 quote.runnerPayoutPesewas(),
@@ -198,6 +208,12 @@ public class CampusService implements CampusModuleApi {
             UUID zoneId,
             String label
     ) {
+        if (landmarkId == null) {
+            if (latitude == null || longitude == null) {
+                throw ApiException.badRequest("LOCATION_REQUIRED", "Provide coordinates for " + label);
+            }
+            return;
+        }
         Integer matches = jdbcTemplate.queryForObject(
                 """
                 SELECT COUNT(*)
