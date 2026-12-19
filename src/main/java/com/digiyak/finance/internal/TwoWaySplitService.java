@@ -1,6 +1,6 @@
 package com.digiyak.finance.internal;
 
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryCompletedEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryCompletedEvent;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 

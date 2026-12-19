@@ -2,9 +2,9 @@ package com.digiyak.dispatch.internal;
 
 import com.digiyak.delivery.DeliveryModuleApi;
 import com.digiyak.delivery.DeliveryModuleApi.OpenDelivery;
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryCancelledEvent;
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryCompletedEvent;
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryReadyForDispatchEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryCancelledEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryCompletedEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryReadyForDispatchEvent;
 import com.digiyak.dispatch.api.DispatchDtos.RunnerAssignmentResponse;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;

@@ -10,10 +10,10 @@ import com.digiyak.delivery.api.DeliveryDtos.PaymentLinkResponse;
 import com.digiyak.delivery.api.DeliveryDtos.PublicTrackingResponse;
 import com.digiyak.delivery.domain.DeliveryEnums.DeliverySource;
 import com.digiyak.delivery.domain.DeliveryEnums.DeliveryStatus;
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryCancelledEvent;
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryCompletedEvent;
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryHandoffPaymentRequestedEvent;
-import com.digiyak.delivery.domain.DeliveryEvents.DeliveryReadyForDispatchEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryCancelledEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryCompletedEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryHandoffPaymentRequestedEvent;
+import com.digiyak.shared.DeliveryEvents.DeliveryReadyForDispatchEvent;
 import com.digiyak.delivery.domain.DeliveryRequest;
 import com.digiyak.delivery.domain.DeliveryStatusHistory;
 import com.digiyak.delivery.domain.PaymentLink;
@@ -216,7 +216,7 @@ public class DeliveryService implements DeliveryModuleApi {
                 req.getTrackingCode(),
                 req.getCampusId(),
                 req.getRequesterUserId(),
-                req.getPaymentMethod(),
+                req.getPaymentMethod().name(),
                 req.requiresRefundOnCancel(previous),
                 reason,
                 Instant.now()
@@ -329,7 +329,7 @@ public class DeliveryService implements DeliveryModuleApi {
                     req.getTrackingCode(),
                     req.getCampusId(),
                     settlementRunnerId,
-                    req.getPaymentMethod(),
+                    req.getPaymentMethod().name(),
                     req.getDeliveryFeePesewas(),
                     req.getRunnerPayoutPesewas(),
                     req.getPlatformCutPesewas(),
@@ -401,7 +401,7 @@ public class DeliveryService implements DeliveryModuleApi {
                 req.getTrackingCode(),
                 req.getCampusId(),
                 runnerUserId,
-                req.getPaymentMethod(),
+                req.getPaymentMethod().name(),
                 req.getDeliveryFeePesewas(),
                 req.getRunnerPayoutPesewas(),
                 req.getPlatformCutPesewas(),
@@ -434,7 +434,7 @@ public class DeliveryService implements DeliveryModuleApi {
                 req.getId(),
                 req.getTrackingCode(),
                 req.getCampusId(),
-                req.getPaymentMethod(),
+                req.getPaymentMethod().name(),
                 req.getPickupLabel(),
                 req.getPickupLat(),
                 req.getPickupLng(),
