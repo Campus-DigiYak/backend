@@ -66,6 +66,7 @@ public class RunnerDispatchController {
         RunnerAssignmentResponse response = RunnerAssignmentResponse.from(
                 deliveryModuleApi.getOpenDelivery(assignmentId)
         );
+        emitterRegistry.broadcastAssignmentRemoved(response.deliveryRequestId(), response.trackingCode());
         emitterRegistry.broadcastTrackingStatus(response.trackingCode(), response.status());
         return response;
     }
@@ -115,6 +116,7 @@ public class RunnerDispatchController {
         RunnerAssignmentResponse response = RunnerAssignmentResponse.from(
                 deliveryModuleApi.getOpenDelivery(assignmentId)
         );
+        emitterRegistry.broadcastAssignmentRemoved(response.deliveryRequestId(), response.trackingCode());
         emitterRegistry.broadcastTrackingStatus(response.trackingCode(), response.status());
         return response;
     }
