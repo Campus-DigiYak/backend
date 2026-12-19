@@ -1,5 +1,11 @@
 server:
     port: ${SERVER_PORT:8080}
+    shutdown: graceful
+    forward-headers-strategy: framework
+    compression:
+        enabled: true
+        min-response-size: 1024
+        mime-types: application/json,application/problem+json,text/html,text/plain,text/css,application/javascript
 
 spring:
     config:
@@ -8,7 +14,10 @@ spring:
     application:
         name: digiyak-backend
 
-    # Java 25 Virtual Threads: allows thousands of concurrent I/O & SSE streams without OS thread exhaustion
+    lifecycle:
+        timeout-per-shutdown-phase: 20s
+
+    # Java 25 Virtual Threads: handles thousands of concurrent I/O & SSE streams cheaply
     threads:
         virtual:
             enabled: true
@@ -18,13 +27,14 @@ spring:
         username: ${POSTGRES_USER:digiyak}
         password: ${POSTGRES_PASSWORD:digiyak_dev_password}
         hikari:
-            maximum-pool-size: 20
-            minimum-idle: 5
+            maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
+            minimum-idle: ${DB_POOL_MIN_IDLE:5}
+            connection-timeout: 10000
+            idle-timeout: 300000
+            max-lifetime: 1200000
 
     jpa:
-        # Disable Open-Session-in-View so DB connections are released right after the @Transactional service exits
         open-in-view: false
-        # Hibernate validates JPA entities against Flyway-managed tables instead of auto-altering production schemas
         hibernate:
             ddl-auto: validate
         properties:
@@ -32,8 +42,10 @@ spring:
                 default_schema: public
                 jdbc:
                     time_zone: UTC
+                    batch_size: 25
+                order_inserts: true
+                order_updates: true
 
-    # Flyway executes versioned SQL migrations per module schema in deterministic order.
     flyway:
         enabled: true
         locations: classpath:db/migration
@@ -55,14 +67,25 @@ management:
     endpoint:
         health:
             show-details: when_authorized
+            probes:
+                enabled: true
+    health:
+        redis:
+            enabled: ${REDIS_HEALTH_ENABLED:false}
 
 springdoc:
-    swagger-ui:
-        path: /swagger-ui.html
     api-docs:
+        enabled: ${SPRINGDOC_ENABLED:true}
         path: /v3/api-docs
+    swagger-ui:
+        enabled: ${SPRINGDOC_ENABLED:true}
+        path: /swagger-ui.html
 
 digiyak:
+    cors:
+        allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:http://localhost:*,http://127.0.0.1:*,https://*.digiyak.app,https://*.vercel.app}
+    security:
+        bcrypt-strength: ${BCRYPT_STRENGTH:10}
     jwt:
         secret: ${JWT_SECRET:change-me-to-a-64-byte-random-secret-key-for-local-development-only}
         access-expiration-seconds: ${JWT_ACCESS_EXPIRATION_SECONDS:900}
@@ -76,7 +99,5 @@ digiyak:
     google:
         client-id: ${GOOGLE_CLIENT_ID:${NEXT_PUBLIC_GOOGLE_CLIENT_ID:}}
     economics:
-        # 1500 bps = 15.00% Digiyak platform fee; remaining 85.00% goes to the Runner
         default-platform-cut-bps: ${DIGIYAK_DEFAULT_PLATFORM_CUT_BPS:1500}
-        # Runners owe Digiyak 15% on physical cash runs; cash runs pause once debt exceeds GHS 10.00 (1000 pesewas)
         default-runner-cash-credit-limit-pesewas: ${DIGIYAK_DEFAULT_RUNNER_CASH_CREDIT_LIMIT_PESEWAS:1000}

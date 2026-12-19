@@ -29,19 +29,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Core application service for the Delivery module, implementing {@link DeliveryModuleApi}.
- *
- * <p><b>Architectural highlights:</b>
- * <ul>
- *   <li><b>Idempotency:</b> Checks {@code Idempotency-Key} before inserting so mobile retries return the existing order.</li>
- *   <li><b>Cross-module boundary:</b> Calls {@link IdentityModuleApi} for user eligibility/no-shows instead of Identity repositories.</li>
- *   <li><b>Transactional Outbox:</b> Publishes events via {@link ApplicationEventPublisher} inside {@code @Transactional}
- *       so Spring Modulith persists them in {@code modulith.event_publication} atomically with the DB write.</li>
- * </ul>
  */
 @Service
 @Transactional
@@ -79,18 +72,15 @@ public class DeliveryService implements DeliveryModuleApi {
             throw ApiException.badRequest("IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required");
         }
 
-        // Idempotent replay: return existing request cleanly on flaky campus network retries
         Optional<DeliveryRequest> existing = deliveryRequestRepository.findByIdempotencyKey(idempotencyKey);
         if (existing.isPresent()) {
             DeliveryRequest replay = existing.get();
-            // Prevent one user from probing another user's delivery by guessing their idempotency key
             if (!replay.getRequesterUserId().equals(actor.userId())) {
                 throw ApiException.conflict("IDEMPOTENCY_KEY_CONFLICT", "Idempotency-Key already used by another user");
             }
             return toResponse(replay);
         }
 
-        // Cross-module call via IdentityModuleApi checks active status & anti-ghosting postpaid eligibility
         UserDeliveryEligibility eligibility = identityModuleApi.getDeliveryEligibility(actor.userId());
         if (!eligibility.active()) {
             throw ApiException.forbidden("ACCOUNT_SUSPENDED", "Suspended accounts cannot create deliveries");
@@ -155,7 +145,6 @@ public class DeliveryService implements DeliveryModuleApi {
             linkResponse = PaymentLinkResponse.from(link, created);
         }
 
-        // Postpaid deliveries (Pay-After-Delivery MoMo & Physical Cash) broadcast to campus runners immediately
         if (created.getStatus() == DeliveryStatus.FINDING_RUNNER) {
             publishReadyForDispatch(created);
         }
@@ -165,8 +154,13 @@ public class DeliveryService implements DeliveryModuleApi {
 
     @Transactional(readOnly = true)
     public Page<DeliveryResponse> listMyDeliveries(UUID userId, Pageable pageable) {
-        return deliveryRequestRepository.findByRequesterUserIdOrderByCreatedAtDesc(userId, pageable)
-                .map(this::toResponse);
+        Page<DeliveryRequest> page = deliveryRequestRepository.findByRequesterUserIdOrderByCreatedAtDesc(userId, pageable);
+        List<UUID> ids = page.getContent().stream().map(DeliveryRequest::getId).toList();
+        Map<UUID, PaymentLink> linksByDeliveryId = paymentLinkService.findMapByDeliveryIds(ids);
+        return page.map(req -> {
+            PaymentLink link = linksByDeliveryId.get(req.getId());
+            return DeliveryResponse.from(req, link != null ? PaymentLinkResponse.from(link, req) : null);
+        });
     }
 
     @Transactional(readOnly = true)
@@ -231,7 +225,7 @@ public class DeliveryService implements DeliveryModuleApi {
         return toResponse(req);
     }
 
-    // ---- DeliveryModuleApi implementation (called by Dispatch & Finance) ----
+    // ---- DeliveryModuleApi implementation ----
 
     @Override
     @Transactional(readOnly = true)
@@ -258,29 +252,61 @@ public class DeliveryService implements DeliveryModuleApi {
                         DeliveryStatus.FINDING_RUNNER,
                         Pageable.unpaged()
                 )
-                .map(request -> new OpenDelivery(
-                        request.getId(),
-                        request.getTrackingCode(),
-                        request.getCampusId(),
-                        request.getSource().name(),
-                        request.getPackageCategory().name(),
-                        request.getPackageDescription(),
-                        request.getPaymentMethod().name(),
-                        request.getStatus().name(),
-                        request.getDeliveryFeePesewas(),
-                        request.getRunnerPayoutPesewas(),
-                        request.getPlatformCutPesewas(),
-                        request.getPickupLabel(),
-                        request.getPickupLat(),
-                        request.getPickupLng(),
-                        request.getDropoffLabel(),
-                        request.getDropoffLat(),
-                        request.getDropoffLng(),
-                        request.getRecipientName(),
-                        request.getRecipientPhone(),
-                        request.getCreatedAt()
-                ))
+                .map(DeliveryService::toOpenDelivery)
                 .getContent();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OpenDelivery> listAllOpenDeliveries() {
+        return deliveryRequestRepository.findByStatusOrderByCreatedAtDesc(DeliveryStatus.FINDING_RUNNER)
+                .stream()
+                .map(DeliveryService::toOpenDelivery)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OpenDelivery> listAssignedToRunner(UUID runnerUserId) {
+        return deliveryRequestRepository.findByAssignedRunnerUserIdOrderByUpdatedAtDesc(runnerUserId)
+                .stream()
+                .filter(d -> d.getStatus() == DeliveryStatus.RUNNER_ASSIGNED
+                        || d.getStatus() == DeliveryStatus.AT_PICKUP
+                        || d.getStatus() == DeliveryStatus.IN_TRANSIT
+                        || d.getStatus() == DeliveryStatus.AWAITING_HANDOFF_PAYMENT)
+                .map(DeliveryService::toOpenDelivery)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public OpenDelivery getOpenDelivery(UUID deliveryRequestId) {
+        return toOpenDelivery(requireDelivery(deliveryRequestId));
+    }
+
+    private static OpenDelivery toOpenDelivery(DeliveryRequest request) {
+        return new OpenDelivery(
+                request.getId(),
+                request.getTrackingCode(),
+                request.getCampusId(),
+                request.getSource().name(),
+                request.getPackageCategory().name(),
+                request.getPackageDescription(),
+                request.getPaymentMethod().name(),
+                request.getStatus().name(),
+                request.getDeliveryFeePesewas(),
+                request.getRunnerPayoutPesewas(),
+                request.getPlatformCutPesewas(),
+                request.getPickupLabel(),
+                request.getPickupLat(),
+                request.getPickupLng(),
+                request.getDropoffLabel(),
+                request.getDropoffLat(),
+                request.getDropoffLng(),
+                request.getRecipientName(),
+                request.getRecipientPhone(),
+                request.getCreatedAt()
+        );
     }
 
     @Override
@@ -295,11 +321,14 @@ public class DeliveryService implements DeliveryModuleApi {
         if (req.getStatus() == DeliveryStatus.FINDING_RUNNER) {
             publishReadyForDispatch(req);
         } else if (req.getStatus() == DeliveryStatus.DELIVERED) {
+            UUID settlementRunnerId = req.getAssignedRunnerUserId() != null
+                    ? req.getAssignedRunnerUserId()
+                    : actorUserId;
             eventPublisher.publishEvent(new DeliveryCompletedEvent(
                     req.getId(),
                     req.getTrackingCode(),
                     req.getCampusId(),
-                    actorUserId,
+                    settlementRunnerId,
                     req.getPaymentMethod(),
                     req.getDeliveryFeePesewas(),
                     req.getRunnerPayoutPesewas(),
@@ -312,8 +341,11 @@ public class DeliveryService implements DeliveryModuleApi {
 
     @Override
     public void markRunnerAssigned(UUID deliveryRequestId, UUID runnerUserId) {
+        if (runnerUserId == null) {
+            throw ApiException.badRequest("RUNNER_REQUIRED", "Runner identity is required to claim a delivery");
+        }
         DeliveryRequest req = requireDelivery(deliveryRequestId);
-        DeliveryStatus previous = req.markRunnerAssigned();
+        DeliveryStatus previous = req.markRunnerAssigned(runnerUserId);
         deliveryRequestRepository.save(req);
         recordHistory(req.getId(), previous, req.getStatus(), runnerUserId, "Runner claimed delivery");
     }
@@ -321,6 +353,7 @@ public class DeliveryService implements DeliveryModuleApi {
     @Override
     public void markPickedUp(UUID deliveryRequestId, UUID runnerUserId, String pickupCode, String pickupPhotoUrl) {
         DeliveryRequest req = requireDelivery(deliveryRequestId);
+        requireAssignedRunner(req, runnerUserId);
         DeliveryStatus previous = req.markPickedUp(pickupCode, pickupPhotoUrl);
         deliveryRequestRepository.save(req);
         recordHistory(req.getId(), previous, req.getStatus(), runnerUserId, "Pickup verified via 4-digit code");
@@ -329,6 +362,7 @@ public class DeliveryService implements DeliveryModuleApi {
     @Override
     public HandoffPaymentInfo requestHandoffPayment(UUID deliveryRequestId, UUID runnerUserId) {
         DeliveryRequest req = requireDelivery(deliveryRequestId);
+        requireAssignedRunner(req, runnerUserId);
         DeliveryStatus previous = req.markAwaitingHandoffPayment();
         deliveryRequestRepository.save(req);
         PaymentLink link = paymentLinkService.getOrCreateForDelivery(req);
@@ -356,6 +390,7 @@ public class DeliveryService implements DeliveryModuleApi {
             String dropoffPhotoUrl
     ) {
         DeliveryRequest req = requireDelivery(deliveryRequestId);
+        requireAssignedRunner(req, runnerUserId);
         DeliveryStatus previous = req.completeWithPin(deliveryPin, cashCollected, dropoffPhotoUrl);
         deliveryRequestRepository.save(req);
         recordHistory(req.getId(), previous, req.getStatus(), runnerUserId,
@@ -378,9 +413,20 @@ public class DeliveryService implements DeliveryModuleApi {
     @Override
     public void reportBuyerNoShow(UUID deliveryRequestId, UUID runnerUserId, String reason) {
         DeliveryRequest req = requireDelivery(deliveryRequestId);
+        requireAssignedRunner(req, runnerUserId);
         identityModuleApi.recordNoShow(req.getRequesterUserId());
         recordHistory(req.getId(), req.getStatus(), req.getStatus(), runnerUserId,
                 "No-show recorded: " + (reason != null ? reason : "Recipient unreachable"));
+    }
+
+    private void requireAssignedRunner(DeliveryRequest req, UUID runnerUserId) {
+        if (runnerUserId == null || req.getAssignedRunnerUserId() == null
+                || !req.getAssignedRunnerUserId().equals(runnerUserId)) {
+            throw ApiException.forbidden(
+                    "RUNNER_NOT_ASSIGNED",
+                    "Only the runner assigned to this delivery can perform this action"
+            );
+        }
     }
 
     private void publishReadyForDispatch(DeliveryRequest req) {
@@ -401,7 +447,10 @@ public class DeliveryService implements DeliveryModuleApi {
     }
 
     private DeliveryResponse toResponse(DeliveryRequest req) {
-        return DeliveryResponse.from(req, null);
+        PaymentLinkResponse linkResponse = paymentLinkService.findByDeliveryId(req.getId())
+                .map(link -> PaymentLinkResponse.from(link, req))
+                .orElse(null);
+        return DeliveryResponse.from(req, linkResponse);
     }
 
     private void recordHistory(

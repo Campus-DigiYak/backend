@@ -4,6 +4,9 @@ import com.digiyak.delivery.domain.DeliveryEvents.DeliveryCompletedEvent;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
+/**
+ * Settles every completed delivery into the double-entry ledger (85%/15% split or physical-cash commission debt).
+ */
 @Component
 public class TwoWaySplitService {
 
@@ -15,10 +18,6 @@ public class TwoWaySplitService {
 
     @ApplicationModuleListener
     public void settleCompletedDelivery(DeliveryCompletedEvent event) {
-        if ("MOMO_PAY_AFTER_DELIVERY".equals(String.valueOf(event.paymentMethod()))) {
-            // Delivery's current completion notification does not expose the assigned runner on handoff payment.
-            return;
-        }
         ledgerService.settleCompletedDelivery(
                 "delivery-settlement:" + event.deliveryRequestId(),
                 event.deliveryRequestId(),

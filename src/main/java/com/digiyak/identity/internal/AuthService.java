@@ -4,11 +4,13 @@ import com.digiyak.identity.IdentityModuleApi;
 import com.digiyak.identity.api.AuthDtos.AppointCampusAdminRequest;
 import com.digiyak.identity.api.AuthDtos.AuditLogResponse;
 import com.digiyak.identity.api.AuthDtos.AuthResponse;
+import com.digiyak.identity.api.AuthDtos.GoogleLoginRequest;
 import com.digiyak.identity.api.AuthDtos.LoginRequest;
 import com.digiyak.identity.api.AuthDtos.OptInVendorRequest;
 import com.digiyak.identity.api.AuthDtos.OverridePostpaidRequest;
 import com.digiyak.identity.api.AuthDtos.RegisterRequest;
 import com.digiyak.identity.api.AuthDtos.UpdateMomoRequest;
+import com.digiyak.identity.api.AuthDtos.UpdateProfileRequest;
 import com.digiyak.identity.api.AuthDtos.UserProfileResponse;
 import com.digiyak.identity.domain.AdminAuditLog;
 import com.digiyak.identity.domain.RefreshToken;
@@ -16,21 +18,27 @@ import com.digiyak.identity.domain.User;
 import com.digiyak.identity.domain.UserRole;
 import com.digiyak.shared.ApiException;
 import com.digiyak.shared.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.JsonNode;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
  * Core application service for the Identity module.
- *
- * <p>Lives inside {@code identity.internal} so no external module can call it directly; instead,
- * other modules depend on its public {@link IdentityModuleApi} interface.
- * {@code @Transactional} ensures registration, token rotation, and audit logging commit atomically.
  */
 @Service
 @Transactional
@@ -41,22 +49,35 @@ public class AuthService implements IdentityModuleApi {
     private final AdminAuditLogRepository auditLogRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final JdbcTemplate jdbcTemplate;
+    private final RestClient googleRestClient;
+    private final String googleClientId;
 
     public AuthService(
             UserRepository userRepository,
             RefreshTokenRepository refreshTokenRepository,
             AdminAuditLogRepository auditLogRepository,
             PasswordEncoder passwordEncoder,
-            JwtTokenProvider jwtTokenProvider
+            JwtTokenProvider jwtTokenProvider,
+            JdbcTemplate jdbcTemplate,
+            @Value("${digiyak.google.client-id:}") String googleClientId
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.auditLogRepository = auditLogRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
+        this.jdbcTemplate = jdbcTemplate;
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(8));
+        this.googleRestClient = RestClient.builder().requestFactory(requestFactory).build();
+        this.googleClientId = googleClientId != null ? googleClientId.trim() : "";
     }
 
-    /** Registers a student account, hashes the password with BCrypt, and issues initial JWT + refresh tokens. */
+    /** Registers a user account, hashes the password with BCrypt, and issues initial JWT + refresh tokens. */
     public AuthResponse register(RegisterRequest req) {
         String normalizedEmail = req.email().trim().toLowerCase();
         String normalizedPhone = User.normalizeGhanaPhone(req.phone());
@@ -107,11 +128,94 @@ public class AuthService implements IdentityModuleApi {
         return issueTokenPair(user);
     }
 
-    /**
-     * Implements Refresh Token Rotation:
-     * validates the SHA-256 hash of the incoming refresh token, revokes it immediately (single-use),
-     * and issues a brand-new access + refresh token pair.
-     */
+    /** Verifies a Google ID token server-side and signs in or creates the corresponding DigiYak account. */
+    public AuthResponse googleLogin(GoogleLoginRequest req) {
+        if (googleClientId.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "GOOGLE_AUTH_NOT_CONFIGURED",
+                    "GOOGLE_CLIENT_ID is not configured on the backend server"
+            );
+        }
+
+        JsonNode tokenInfo;
+        try {
+            tokenInfo = googleRestClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .scheme("https")
+                            .host("oauth2.googleapis.com")
+                            .path("/tokeninfo")
+                            .queryParam("id_token", req.idToken().trim())
+                            .build())
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientException ex) {
+            throw ApiException.unauthorized("Google ID token verification failed");
+        }
+
+        if (tokenInfo == null || tokenInfo.isMissingNode()) {
+            throw ApiException.unauthorized("Invalid Google ID token response");
+        }
+
+        String aud = tokenInfo.path("aud").asString("");
+        if (!googleClientId.equals(aud)) {
+            throw ApiException.unauthorized("Google ID token audience does not match configured client ID");
+        }
+
+        String emailVerified = tokenInfo.path("email_verified").asString("");
+        if (!"true".equalsIgnoreCase(emailVerified)) {
+            throw ApiException.unauthorized("Google account email is not verified");
+        }
+
+        String email = tokenInfo.path("email").asString("").trim().toLowerCase();
+        if (email.isBlank()) {
+            throw ApiException.unauthorized("Google ID token does not include an email address");
+        }
+        String fullName = tokenInfo.path("name").asString(email).trim();
+
+        User user = userRepository.findByEmailIgnoreCase(email).orElse(null);
+        if (user != null) {
+            if (!user.isActive()) {
+                throw ApiException.forbidden("ACCOUNT_SUSPENDED", "This account has been suspended");
+            }
+            return issueTokenPair(user);
+        }
+
+        UUID campusId = req.campusId();
+        if (campusId == null) {
+            List<UUID> activeIds = jdbcTemplate.queryForList(
+                    "SELECT id FROM campus.campuses WHERE active = TRUE ORDER BY CASE WHEN code = 'GH' THEN 0 ELSE 1 END, name LIMIT 1",
+                    UUID.class
+            );
+            if (activeIds.isEmpty()) {
+                throw ApiException.badRequest("SERVICE_AREA_REQUIRED", "No active service area is configured yet");
+            }
+            campusId = activeIds.get(0);
+        }
+
+        String randomSecret = UUID.randomUUID() + "-" + UUID.randomUUID();
+        User created = User.createGoogleUser(campusId, email, passwordEncoder.encode(randomSecret), fullName);
+        userRepository.save(created);
+        return issueTokenPair(created);
+    }
+
+    /** Updates the authenticated user's display name and/or Ghana phone number. */
+    public UserProfileResponse updateProfile(UUID userId, UpdateProfileRequest req) {
+        User user = requireUser(userId);
+        String nextPhone = null;
+        if (req.phone() != null && !req.phone().isBlank()) {
+            String normalized = User.normalizeGhanaPhone(req.phone());
+            userRepository.findByPhone(normalized)
+                    .filter(existing -> !existing.getId().equals(userId))
+                    .ifPresent(existing -> {
+                        throw ApiException.conflict("PHONE_ALREADY_REGISTERED", "An account with this phone number already exists");
+                    });
+            nextPhone = normalized;
+        }
+        user.updateProfile(req.fullName(), nextPhone);
+        return UserProfileResponse.from(userRepository.save(user));
+    }
+
     public AuthResponse refresh(String rawRefreshToken) {
         String hash = jwtTokenProvider.hashRefreshToken(rawRefreshToken);
         RefreshToken existing = refreshTokenRepository.findByTokenHash(hash)
@@ -148,7 +252,6 @@ public class AuthService implements IdentityModuleApi {
         return UserProfileResponse.from(userRepository.save(user));
     }
 
-    /** Grants {@code RUNNER} role only after the student links a MoMo wallet for payouts. */
     public UserProfileResponse optInRunner(UUID userId) {
         User user = requireUser(userId);
         if (user.getMomoProvider() == null || user.getMomoNumber() == null) {
@@ -244,7 +347,7 @@ public class AuthService implements IdentityModuleApi {
         return page.map(AuditLogResponse::from);
     }
 
-    // ---- IdentityModuleApi implementation (cross-module contract) ----
+    // ---- IdentityModuleApi implementation ----
 
     @Override
     @Transactional(readOnly = true)
@@ -260,6 +363,17 @@ public class AuthService implements IdentityModuleApi {
                 user.isAllowPostpaid(),
                 user.getNoShowCount()
         );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserPayoutContact getPayoutContact(UUID userId) {
+        return userRepository.findById(userId)
+                .map(u -> new UserPayoutContact(
+                        u.getMomoProvider() != null ? u.getMomoProvider().name() : "MTN",
+                        u.getMomoNumber() != null ? u.getMomoNumber() : u.getPhone()
+                ))
+                .orElse(new UserPayoutContact("MTN", ""));
     }
 
     @Override
@@ -297,7 +411,6 @@ public class AuthService implements IdentityModuleApi {
     private AuthResponse issueTokenPair(User user) {
         String accessToken = jwtTokenProvider.createAccessToken(user);
         String rawRefresh = jwtTokenProvider.generateRawRefreshToken();
-        // Store only the SHA-256 hash in the DB so raw tokens cannot be stolen from DB backups
         String refreshHash = jwtTokenProvider.hashRefreshToken(rawRefresh);
         Instant refreshExpiry = Instant.now().plusSeconds(jwtTokenProvider.getRefreshExpirationSeconds());
 

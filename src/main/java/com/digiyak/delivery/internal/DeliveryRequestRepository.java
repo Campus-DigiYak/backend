@@ -6,6 +6,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,4 +24,8 @@ public interface DeliveryRequestRepository extends JpaRepository<DeliveryRequest
             DeliveryStatus status,
             Pageable pageable
     );
+
+    List<DeliveryRequest> findByStatusOrderByCreatedAtDesc(DeliveryStatus status);
+
+    List<DeliveryRequest> findByAssignedRunnerUserIdOrderByUpdatedAtDesc(UUID runnerUserId);
 }

@@ -102,18 +102,10 @@ public class DoubleEntryLedgerService {
                                 LedgerEntry.EntryType.CREDIT, amountPesewas)));
     }
 
+    /** O(1) SQL aggregate balance calculation (CREDIT - DEBIT). */
     @Transactional(readOnly = true)
     public long balance(UUID accountId) {
-        long credit = 0;
-        long debit = 0;
-        for (LedgerEntry entry : entryRepository.findByAccountIdOrderByCreatedAtDesc(accountId)) {
-            if (entry.getEntryType() == LedgerEntry.EntryType.CREDIT) {
-                credit = Math.addExact(credit, entry.getAmountPesewas());
-            } else {
-                debit = Math.addExact(debit, entry.getAmountPesewas());
-            }
-        }
-        return Math.subtractExact(credit, debit);
+        return entryRepository.computeBalancePesewas(accountId);
     }
 
     public LedgerAccount userAccount(UUID ownerUserId, UUID campusId, String accountType) {

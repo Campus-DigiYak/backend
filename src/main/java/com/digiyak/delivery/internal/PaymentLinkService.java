@@ -9,7 +9,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /** Internal service managing lifecycle and guest checkout lookups for {@link PaymentLink}s. */
 @Service
@@ -37,6 +43,20 @@ public class PaymentLinkService {
                                 request.getDeliveryFeePesewas()
                         )
                 ));
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<PaymentLink> findByDeliveryId(UUID deliveryRequestId) {
+        return paymentLinkRepository.findByDeliveryRequestId(deliveryRequestId);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, PaymentLink> findMapByDeliveryIds(Collection<UUID> deliveryRequestIds) {
+        if (deliveryRequestIds == null || deliveryRequestIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return paymentLinkRepository.findByDeliveryRequestIdIn(deliveryRequestIds).stream()
+                .collect(Collectors.toMap(PaymentLink::getDeliveryRequestId, Function.identity(), (a, b) -> a));
     }
 
     /** Fetches public summary for {@code /api/v1/pay/{shortCode}}, enforcing link expiration. */

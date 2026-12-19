@@ -1,14 +1,12 @@
 package com.digiyak.dispatch.api;
 
-import com.digiyak.campus.CampusModuleApi;
 import com.digiyak.delivery.DeliveryModuleApi;
-import com.digiyak.delivery.DeliveryModuleApi.OpenDelivery;
+import com.digiyak.delivery.DeliveryModuleApi.HandoffPaymentInfo;
 import com.digiyak.dispatch.api.DispatchDtos.RunnerAssignmentResponse;
-import com.digiyak.shared.ApiException;
+import com.digiyak.dispatch.internal.SseEmitterRegistry;
 import com.digiyak.shared.AuthenticatedUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,8 +19,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Dispatch endpoints for listing open deliveries and claiming/completing gigs.
- * Any authenticated user can act as a runner or customer without role barriers.
+ * Dispatch endpoints for listing open deliveries and claiming/completing gigs across Ghana.
+ * Any authenticated user can act as a runner or sender without role barriers.
  */
 @RestController
 @RequestMapping("/api/v1/dispatch/assignments")
@@ -30,36 +28,30 @@ import java.util.UUID;
 public class RunnerDispatchController {
 
     private final DeliveryModuleApi deliveryModuleApi;
-    private final CampusModuleApi campusModuleApi;
-    private final JdbcTemplate jdbcTemplate;
+    private final SseEmitterRegistry emitterRegistry;
 
     public RunnerDispatchController(
             DeliveryModuleApi deliveryModuleApi,
-            CampusModuleApi campusModuleApi,
-            JdbcTemplate jdbcTemplate
+            SseEmitterRegistry emitterRegistry
     ) {
         this.deliveryModuleApi = deliveryModuleApi;
-        this.campusModuleApi = campusModuleApi;
-        this.jdbcTemplate = jdbcTemplate;
+        this.emitterRegistry = emitterRegistry;
     }
 
     @GetMapping("/open")
     @Operation(summary = "List open deliveries available for pickup across Ghana")
-    public List<RunnerAssignmentResponse> listOpenAssignments(
+    public List<RunnerAssignmentResponse> listOpenAssignments() {
+        return deliveryModuleApi.listAllOpenDeliveries().stream()
+                .map(RunnerAssignmentResponse::from)
+                .toList();
+    }
+
+    @GetMapping("/mine")
+    @Operation(summary = "List active deliveries currently claimed by the authenticated runner")
+    public List<RunnerAssignmentResponse> listMyAssignments(
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        UUID campusId = user.campusId();
-        if (campusId == null) {
-            List<UUID> ids = jdbcTemplate.queryForList(
-                    "SELECT id FROM campus.campuses WHERE active = TRUE ORDER BY name LIMIT 1",
-                    UUID.class
-            );
-            if (ids.isEmpty()) {
-                return List.of();
-            }
-            campusId = ids.get(0);
-        }
-        return deliveryModuleApi.listOpenDeliveries(campusId).stream()
+        return deliveryModuleApi.listAssignedToRunner(user.userId()).stream()
                 .map(RunnerAssignmentResponse::from)
                 .toList();
     }
@@ -71,7 +63,11 @@ public class RunnerDispatchController {
             @PathVariable UUID assignmentId
     ) {
         deliveryModuleApi.markRunnerAssigned(assignmentId, user.userId());
-        return findAssignment(assignmentId, user.campusId());
+        RunnerAssignmentResponse response = RunnerAssignmentResponse.from(
+                deliveryModuleApi.getOpenDelivery(assignmentId)
+        );
+        emitterRegistry.broadcastTrackingStatus(response.trackingCode(), response.status());
+        return response;
     }
 
     @PostMapping("/{assignmentId}/pickup")
@@ -84,7 +80,25 @@ public class RunnerDispatchController {
         String code = request != null && request.pickupCode() != null ? request.pickupCode() : "";
         String photo = request != null ? request.pickupPhotoUrl() : null;
         deliveryModuleApi.markPickedUp(assignmentId, user.userId(), code, photo);
-        return findAssignment(assignmentId, user.campusId());
+        RunnerAssignmentResponse response = RunnerAssignmentResponse.from(
+                deliveryModuleApi.getOpenDelivery(assignmentId)
+        );
+        emitterRegistry.broadcastTrackingStatus(response.trackingCode(), response.status());
+        return response;
+    }
+
+    @PostMapping("/{assignmentId}/handoff-payment")
+    @Operation(summary = "Request Pay-After-Delivery MoMo handoff payment")
+    public HandoffPaymentInfo requestHandoffPayment(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable UUID assignmentId
+    ) {
+        HandoffPaymentInfo info = deliveryModuleApi.requestHandoffPayment(assignmentId, user.userId());
+        RunnerAssignmentResponse response = RunnerAssignmentResponse.from(
+                deliveryModuleApi.getOpenDelivery(assignmentId)
+        );
+        emitterRegistry.broadcastTrackingStatus(response.trackingCode(), response.status());
+        return info;
     }
 
     @PostMapping("/{assignmentId}/complete")
@@ -98,41 +112,11 @@ public class RunnerDispatchController {
         boolean cashCollected = request != null && Boolean.TRUE.equals(request.cashCollected());
         String photo = request != null ? request.dropoffPhotoUrl() : null;
         deliveryModuleApi.completeDelivery(assignmentId, user.userId(), pin, cashCollected, photo);
-        return findAssignment(assignmentId, user.campusId());
-    }
-
-    private RunnerAssignmentResponse findAssignment(UUID assignmentId, UUID fallbackCampusId) {
-        var summary = deliveryModuleApi.getSummary(assignmentId);
-        UUID campusId = summary.campusId() != null ? summary.campusId() : fallbackCampusId;
-        return deliveryModuleApi.listOpenDeliveries(campusId).stream()
-                .filter(d -> d.id().equals(assignmentId))
-                .findFirst()
-                .map(RunnerAssignmentResponse::from)
-                .orElseGet(() -> new RunnerAssignmentResponse(
-                        summary.id(),
-                        summary.id(),
-                        summary.trackingCode(),
-                        summary.campusId(),
-                        null,
-                        null,
-                        null,
-                        summary.paymentMethod().name(),
-                        summary.status().name(),
-                        summary.deliveryFeePesewas(),
-                        summary.runnerPayoutPesewas(),
-                        summary.platformCutPesewas(),
-                        10,
-                        1000,
-                        "Pickup",
-                        java.math.BigDecimal.ZERO,
-                        java.math.BigDecimal.ZERO,
-                        "Dropoff",
-                        java.math.BigDecimal.ZERO,
-                        java.math.BigDecimal.ZERO,
-                        "",
-                        "",
-                        java.time.Instant.now()
-                ));
+        RunnerAssignmentResponse response = RunnerAssignmentResponse.from(
+                deliveryModuleApi.getOpenDelivery(assignmentId)
+        );
+        emitterRegistry.broadcastTrackingStatus(response.trackingCode(), response.status());
+        return response;
     }
 
     public record PickupRequest(String pickupCode, String pickupPhotoUrl) {

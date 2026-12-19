@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public final class FinanceDtos {
@@ -48,16 +49,32 @@ public final class FinanceDtos {
     }
 
     public record LedgerEntryResponse(
+            UUID id,
             UUID transactionId,
+            String direction,
             String entryType,
+            String accountCode,
+            String description,
             long amountPesewas,
+            String reference,
             Instant createdAt
     ) {
-        public static LedgerEntryResponse from(LedgerEntry entry) {
+        public static LedgerEntryResponse from(
+                LedgerEntry entry,
+                String accountCode,
+                String description,
+                String reference
+        ) {
+            String type = entry.getEntryType().name();
             return new LedgerEntryResponse(
+                    entry.getId(),
                     entry.getTransactionId(),
-                    entry.getEntryType().name(),
+                    type,
+                    type,
+                    accountCode,
+                    description,
                     entry.getAmountPesewas(),
+                    reference != null ? reference : entry.getTransactionId().toString().substring(0, 8),
                     entry.getCreatedAt()
             );
         }
@@ -67,15 +84,19 @@ public final class FinanceDtos {
             UUID id,
             String reference,
             long amountPesewas,
+            String momoProvider,
+            String momoNumber,
             Payout.Status status,
             Instant createdAt,
             Instant paidAt
     ) {
-        public static PayoutRequestResponse from(Payout payout) {
+        public static PayoutRequestResponse from(Payout payout, String momoProvider, String momoNumber) {
             return new PayoutRequestResponse(
                     payout.getId(),
                     payout.getReference(),
                     payout.getAmountPesewas(),
+                    momoProvider,
+                    momoNumber,
                     payout.getStatus(),
                     payout.getCreatedAt(),
                     payout.getPaidAt()
@@ -83,24 +104,11 @@ public final class FinanceDtos {
         }
     }
 
-    public record LedgerAuditResponse(
-            long transactionsChecked,
-            long entriesChecked,
-            long unbalancedTransactions,
-            long debitsPesewas,
-            long creditsPesewas
-    ) {
-    }
-
-    public record LedgerTransactionAuditResponse(
-            UUID id,
-            String externalReference,
-            String description,
-            UUID campusId,
-            Instant createdAt,
-            long debitPesewas,
-            long creditPesewas,
-            boolean balanced
+    public record LedgerAuditSummaryResponse(
+            long totalDebitsPesewas,
+            long totalCreditsPesewas,
+            boolean balanced,
+            List<LedgerEntryResponse> entries
     ) {
     }
 }

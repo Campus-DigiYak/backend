@@ -149,6 +149,9 @@ public class DeliveryRequest {
     @Column(name = "dropoff_photo_url", length = 500)
     private String dropoffPhotoUrl;
 
+    @Column(name = "assigned_runner_user_id")
+    private UUID assignedRunnerUserId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private DeliveryStatus status;
@@ -290,8 +293,13 @@ public class DeliveryRequest {
     }
 
     public DeliveryStatus markRunnerAssigned() {
+        return markRunnerAssigned(null);
+    }
+
+    public DeliveryStatus markRunnerAssigned(UUID runnerUserId) {
         requireStatus(DeliveryStatus.FINDING_RUNNER, "Delivery is not open for runner assignment");
         DeliveryStatus previous = this.status;
+        this.assignedRunnerUserId = runnerUserId;
         this.status = DeliveryStatus.RUNNER_ASSIGNED;
         return previous;
     }
@@ -413,6 +421,7 @@ public class DeliveryRequest {
     public String getDeliveryPin() { return deliveryPin; }
     public String getPickupPhotoUrl() { return pickupPhotoUrl; }
     public String getDropoffPhotoUrl() { return dropoffPhotoUrl; }
+    public UUID getAssignedRunnerUserId() { return assignedRunnerUserId; }
     public DeliveryStatus getStatus() { return status; }
     public String getIdempotencyKey() { return idempotencyKey; }
     public long getVersion() { return version; }

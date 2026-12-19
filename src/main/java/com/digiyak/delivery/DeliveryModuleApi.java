@@ -22,6 +22,12 @@ public interface DeliveryModuleApi {
 
     List<OpenDelivery> listOpenDeliveries(UUID campusId);
 
+    List<OpenDelivery> listAllOpenDeliveries();
+
+    List<OpenDelivery> listAssignedToRunner(UUID runnerUserId);
+
+    OpenDelivery getOpenDelivery(UUID deliveryRequestId);
+
     /** Called by Finance once MoMo Prepaid or Pay-After-Delivery webhook confirms payment. */
     void markPaymentConfirmed(UUID deliveryRequestId, UUID actorUserId, String paymentReference);
 

@@ -40,12 +40,11 @@ public final class DispatchDtos {
             Instant createdAt
     ) {
         public static RunnerAssignmentResponse from(OpenDelivery delivery) {
-            double distance = distanceMeters(
-                    delivery.pickupLat().doubleValue(),
-                    delivery.pickupLng().doubleValue(),
-                    delivery.dropoffLat().doubleValue(),
-                    delivery.dropoffLng().doubleValue()
-            );
+            double pLat = delivery.pickupLat() != null ? delivery.pickupLat().doubleValue() : 0.0;
+            double pLng = delivery.pickupLng() != null ? delivery.pickupLng().doubleValue() : 0.0;
+            double dLat = delivery.dropoffLat() != null ? delivery.dropoffLat().doubleValue() : 0.0;
+            double dLng = delivery.dropoffLng() != null ? delivery.dropoffLng().doubleValue() : 0.0;
+            double distance = distanceMeters(pLat, pLng, dLat, dLng);
             return new RunnerAssignmentResponse(
                     delivery.id(),
                     delivery.id(),
@@ -59,7 +58,7 @@ public final class DispatchDtos {
                     delivery.deliveryFeePesewas(),
                     delivery.runnerPayoutPesewas(),
                     delivery.platformCutPesewas(),
-                    (int) Math.ceil(distance / 70.0),
+                    Math.max(5, (int) Math.ceil(distance / 400.0)),
                     (int) Math.ceil(distance),
                     delivery.pickupLabel(),
                     delivery.pickupLat(),

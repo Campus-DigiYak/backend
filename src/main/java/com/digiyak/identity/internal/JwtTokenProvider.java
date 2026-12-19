@@ -27,21 +27,19 @@ import java.util.stream.Collectors;
 
 /**
  * Standard RFC 7519 HS256 JWT signer/verifier + SHA-256 refresh token helper.
- *
- * <p><b>Why implement HS256 directly using JDK {@link Mac}?</b>
- * Zero external JWT dependency overhead, full transparency over header/claims/signature layout,
- * and constant-time comparison ({@link MessageDigest#isEqual}) to prevent timing side-channel attacks.
  */
 @Component
 public class JwtTokenProvider {
 
     private static final String HMAC_ALG = "HmacSHA256";
-    private static final String HEADER_JSON = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}";
     private static final Base64.Encoder URL_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder URL_DECODER = Base64.getUrlDecoder();
+    private static final String ENCODED_HEADER = URL_ENCODER.encodeToString(
+            "{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8)
+    );
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
-    private final byte[] secretBytes;
+    private final SecretKeySpec signingKey;
     private final long accessExpirationSeconds;
     private final long refreshExpirationSeconds;
     private final ObjectMapper objectMapper;
@@ -52,11 +50,10 @@ public class JwtTokenProvider {
             @Value("${digiyak.jwt.refresh-expiration-seconds:604800}") long refreshExpirationSeconds,
             ObjectMapper objectMapper
     ) {
-        // HS256 requires at least 256 bits (32 bytes) of key material to resist brute-force attacks
         if (secret == null || secret.length() < 32) {
             throw new IllegalArgumentException("digiyak.jwt.secret must be at least 32 characters");
         }
-        this.secretBytes = secret.getBytes(StandardCharsets.UTF_8);
+        this.signingKey = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC_ALG);
         this.accessExpirationSeconds = accessExpirationSeconds;
         this.refreshExpirationSeconds = refreshExpirationSeconds;
         this.objectMapper = objectMapper;
@@ -67,7 +64,7 @@ public class JwtTokenProvider {
         Instant now = Instant.now();
         Instant exp = now.plusSeconds(accessExpirationSeconds);
 
-        Map<String, Object> claims = new HashMap<>();
+        Map<String, Object> claims = new HashMap<>(8);
         claims.put("sub", user.getId().toString());
         claims.put("email", user.getEmail());
         if (user.getCampusId() != null) {
@@ -77,10 +74,9 @@ public class JwtTokenProvider {
         claims.put("iat", now.getEpochSecond());
         claims.put("exp", exp.getEpochSecond());
 
-        String encodedHeader = URL_ENCODER.encodeToString(HEADER_JSON.getBytes(StandardCharsets.UTF_8));
         String payloadJson = objectMapper.writeValueAsString(claims);
         String encodedPayload = URL_ENCODER.encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
-        String signingInput = encodedHeader + "." + encodedPayload;
+        String signingInput = ENCODED_HEADER + "." + encodedPayload;
         String signature = URL_ENCODER.encodeToString(sign(signingInput));
 
         return signingInput + "." + signature;
@@ -105,7 +101,6 @@ public class JwtTokenProvider {
             throw ApiException.unauthorized("Invalid JWT signature encoding");
         }
 
-        // Constant-time comparison prevents byte-by-byte signature guessing via response timing
         if (!MessageDigest.isEqual(expectedSig, actualSig)) {
             throw ApiException.unauthorized("Invalid JWT signature");
         }
@@ -148,7 +143,7 @@ public class JwtTokenProvider {
         return URL_ENCODER.encodeToString(bytes);
     }
 
-    /** Hashes high-entropy refresh tokens with SHA-256 before DB storage (fast &amp; irreversible). */
+    /** Hashes high-entropy refresh tokens with SHA-256 before DB storage. */
     public String hashRefreshToken(String rawToken) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -165,7 +160,7 @@ public class JwtTokenProvider {
     private byte[] sign(String signingInput) {
         try {
             Mac mac = Mac.getInstance(HMAC_ALG);
-            mac.init(new SecretKeySpec(secretBytes, HMAC_ALG));
+            mac.init(signingKey);
             return mac.doFinal(signingInput.getBytes(StandardCharsets.UTF_8));
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException("Failed to sign JWT", ex);
