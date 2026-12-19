@@ -121,7 +121,7 @@ public class CampusService implements CampusModuleApi {
         if (campusRepository.existsByCodeIgnoreCase(code)) {
             throw ApiException.conflict("CAMPUS_CODE_EXISTS", "A service area with this code already exists");
         }
-        Campus campus = campusRepository.save(new Campus(
+        Campus campus = campusRepository.saveAndFlush(new Campus(
                 code,
                 req.name(),
                 req.centerLat(),

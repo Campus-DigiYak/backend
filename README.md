@@ -27,9 +27,11 @@ macOS/Linux:
 
 > **Note:** Gradle will show `> :bootRun` stuck at roughly 80% — this is normal. The web server runs indefinitely inside that Gradle task, so the progress bar never reaches 100%. Once you see `Started DigiyakApplication in …` in the log output, the API is ready. Press `Ctrl+C` to stop it.
 
-The API listens on port `8080`. Default local database settings use PostgreSQL at `localhost:5432` and Redis at `localhost:6379`. Spring Boot reads environment variables from the process; it does not automatically load a `.env` file. The defaults in `src/main/resources/application.yml` match the local Compose defaults.
+The API listens on port `8080`. Default local settings in `src/main/resources/application.yml` use PostgreSQL/PostGIS at `localhost:5433` and Redis at `localhost:6379`. Spring Boot loads `backend/.env` automatically via `spring.config.import: optional:file:.env[.properties]`, and process environment variables take precedence over `.env` values.
 
 ## Test
+
+Running the test suite executes pure-JVM unit tests (`IdentityAndDeliveryUnitTests`), Spring Modulith boundary verification (`ModularityTests`), and live PostgreSQL/PostGIS + Redis integration tests (`GeofenceValidationIT`, `RunnerClaimConcurrencyIT`, `DeliveryThreePaymentModesIT`):
 
 Windows PowerShell:
 
