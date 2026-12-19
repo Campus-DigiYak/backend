@@ -40,14 +40,23 @@ public class CampusService implements CampusModuleApi {
 
     private final CampusRepository campusRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final GeofenceService geofenceService;
+    private final DeliveryQuoteService deliveryQuoteService;
 
     private volatile CacheEntry<List<CampusResponse>> campusesCache;
     private final Map<UUID, CacheEntry<CampusMapDataResponse>> mapDataCache = new ConcurrentHashMap<>();
     private final Map<String, CacheEntry<List<LandmarkResponse>>> landmarksCache = new ConcurrentHashMap<>();
 
-    public CampusService(CampusRepository campusRepository, JdbcTemplate jdbcTemplate) {
+    public CampusService(
+            CampusRepository campusRepository,
+            JdbcTemplate jdbcTemplate,
+            GeofenceService geofenceService,
+            DeliveryQuoteService deliveryQuoteService
+    ) {
         this.campusRepository = campusRepository;
         this.jdbcTemplate = jdbcTemplate;
+        this.geofenceService = geofenceService;
+        this.deliveryQuoteService = deliveryQuoteService;
     }
 
     public List<CampusResponse> listActiveCampuses() {
@@ -281,8 +290,8 @@ public class CampusService implements CampusModuleApi {
             UUID dropoffZoneId
     ) {
         requireActiveCampus(campusId);
-        validateLandmarkZone(campusId, pickupLandmarkId, pickupLat, pickupLng, pickupZoneId, "pickup");
-        validateLandmarkZone(campusId, dropoffLandmarkId, dropoffLat, dropoffLng, dropoffZoneId, "drop-off");
+        geofenceService.validateLandmarkZone(campusId, pickupLandmarkId, pickupLat, pickupLng, pickupZoneId, "pickup");
+        geofenceService.validateLandmarkZone(campusId, dropoffLandmarkId, dropoffLat, dropoffLng, dropoffZoneId, "drop-off");
     }
 
     public void invalidateCaches() {
@@ -301,37 +310,15 @@ public class CampusService implements CampusModuleApi {
             BigDecimal dropoffLng,
             Double weightKg
     ) {
-        UUID campusId = campus.getId();
-        if (pickupLandmarkId != null && pickupLandmarkId.equals(dropoffLandmarkId)) {
-            throw ApiException.badRequest("SAME_DELIVERY_LOCATION", "Pickup and drop-off locations must be different");
-        }
-        LandmarkPoint pickup = requirePoint(campusId, pickupLandmarkId, pickupLat, pickupLng, "pickup");
-        LandmarkPoint dropoff = requirePoint(campusId, dropoffLandmarkId, dropoffLat, dropoffLng, "drop-off");
-        long distanceMeters = Math.round(distanceMeters(
-                pickup.latitude().doubleValue(), pickup.longitude().doubleValue(),
-                dropoff.latitude().doubleValue(), dropoff.longitude().doubleValue()
-        ));
-
-        if (distanceMeters < 10) {
-            throw ApiException.badRequest("SAME_DELIVERY_LOCATION", "Pickup and drop-off locations must be different");
-        }
-
-        double distanceKm = distanceMeters / 1000.0;
-        double effectiveWeightKg = (weightKg != null && weightKg > 0 && Double.isFinite(weightKg)) ? weightKg : 1.0;
-
-        long baseFeePesewas = 800L; // GHS 8.00 base fare
-        long distanceFeePesewas = Math.round(distanceKm * 250.0); // GHS 2.50 per km
-        long weightFeePesewas = Math.round(Math.max(0.0, effectiveWeightKg - 1.0) * 200.0); // GHS 2.00 per kg above 1kg
-        long fee = Math.max(800L, baseFeePesewas + distanceFeePesewas + weightFeePesewas);
-
-        int estimatedMinutes = Math.max(5, (int) Math.ceil(distanceKm / 0.4));
-        long platformCut = Math.round(fee * campus.getPlatformCutBps() / 10000.0);
-        return new QuoteResponse(
-                fee,
-                fee - platformCut,
-                platformCut,
-                estimatedMinutes,
-                distanceMeters
+        return deliveryQuoteService.calculateQuote(
+                campus,
+                pickupLandmarkId,
+                dropoffLandmarkId,
+                pickupLat,
+                pickupLng,
+                dropoffLat,
+                dropoffLng,
+                weightKg
         );
     }
 
@@ -348,79 +335,6 @@ public class CampusService implements CampusModuleApi {
                 .orElseThrow(() -> ApiException.notFound("CAMPUS_NOT_FOUND", "Active campus not found"));
     }
 
-    private LandmarkPoint requirePoint(
-            UUID campusId, UUID landmarkId, BigDecimal latitude, BigDecimal longitude, String label
-    ) {
-        if (landmarkId != null) {
-            List<LandmarkPoint> points = jdbcTemplate.query(
-                    """
-                    SELECT zone_id, latitude, longitude
-                    FROM campus.campus_landmarks
-                    WHERE id = ? AND campus_id = ? AND active = TRUE
-                    """,
-                    (rs, rowNum) -> new LandmarkPoint(
-                            rs.getObject("zone_id", UUID.class),
-                            rs.getBigDecimal("latitude"),
-                            rs.getBigDecimal("longitude")
-                    ),
-                    landmarkId, campusId
-            );
-            if (points.isEmpty()) {
-                throw ApiException.badRequest("LANDMARK_OUTSIDE_CAMPUS", "The selected " + label + " landmark is not in this campus");
-            }
-            return points.get(0);
-        }
-        if (latitude == null || longitude == null) {
-            throw ApiException.badRequest("LOCATION_REQUIRED", "Provide a campus landmark or coordinates for " + label);
-        }
-        return new LandmarkPoint(null, latitude, longitude);
-    }
-
-    private void validateLandmarkZone(
-            UUID campusId,
-            UUID landmarkId,
-            BigDecimal latitude,
-            BigDecimal longitude,
-            UUID zoneId,
-            String label
-    ) {
-        if (landmarkId == null) {
-            if (latitude == null || longitude == null) {
-                throw ApiException.badRequest("LOCATION_REQUIRED", "Provide coordinates for " + label);
-            }
-            Integer validZones = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM campus.campus_zones WHERE id = ? AND campus_id = ? AND active = TRUE",
-                    Integer.class,
-                    zoneId,
-                    campusId
-            );
-            if (validZones == null || validZones != 1) {
-                throw ApiException.badRequest(
-                        "ZONE_NOT_FOUND",
-                        "The selected " + label + " zone does not belong to this service area"
-                );
-            }
-            return;
-        }
-        Integer matches = jdbcTemplate.queryForObject(
-                """
-                SELECT COUNT(*)
-                FROM campus.campus_landmarks
-                WHERE id = ? AND campus_id = ? AND zone_id = ? AND active = TRUE
-                  AND latitude BETWEEN ? - 0.000050 AND ? + 0.000050
-                  AND longitude BETWEEN ? - 0.000050 AND ? + 0.000050
-                """,
-                Integer.class,
-                landmarkId, campusId, zoneId, latitude, latitude, longitude, longitude
-        );
-        if (matches == null || matches != 1) {
-            throw ApiException.badRequest(
-                    "LANDMARK_ZONE_MISMATCH",
-                    "The selected " + label + " landmark does not belong to the supplied service zone"
-            );
-        }
-    }
-
     private static LandmarkResponse mapLandmark(ResultSet rs, int rowNum) throws SQLException {
         return new LandmarkResponse(
                 rs.getObject("id", UUID.class),
@@ -433,19 +347,6 @@ public class CampusService implements CampusModuleApi {
                 rs.getDouble("longitude"),
                 rs.getString("instructions_hint")
         );
-    }
-
-    private static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
-        double earthRadiusMeters = 6_371_000;
-        double latDelta = Math.toRadians(lat2 - lat1);
-        double lonDelta = Math.toRadians(lon2 - lon1);
-        double a = Math.sin(latDelta / 2) * Math.sin(latDelta / 2)
-                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(lonDelta / 2) * Math.sin(lonDelta / 2);
-        return earthRadiusMeters * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    }
-
-    private record LandmarkPoint(UUID zoneId, BigDecimal latitude, BigDecimal longitude) {
     }
 
     private record CacheEntry<T>(T value, long expiresAtMs) {
