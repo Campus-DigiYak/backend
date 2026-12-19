@@ -42,6 +42,18 @@ public final class AuthDtos {
     ) {
     }
 
+    public record GoogleLoginRequest(
+            @NotBlank String idToken,
+            UUID campusId
+    ) {
+    }
+
+    public record UpdateProfileRequest(
+            @Size(min = 2, max = 150) String fullName,
+            @Size(min = 9, max = 20) String phone
+    ) {
+    }
+
     public record RefreshRequest(
             @NotBlank String refreshToken
     ) {

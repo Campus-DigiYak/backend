@@ -1,6 +1,7 @@
 package com.digiyak.identity.api;
 
 import com.digiyak.identity.api.AuthDtos.AuthResponse;
+import com.digiyak.identity.api.AuthDtos.GoogleLoginRequest;
 import com.digiyak.identity.api.AuthDtos.LoginRequest;
 import com.digiyak.identity.api.AuthDtos.RefreshRequest;
 import com.digiyak.identity.api.AuthDtos.RegisterRequest;
@@ -40,9 +41,15 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Log in with campus email or Ghanaian phone number")
+    @Operation(summary = "Log in with email or Ghanaian phone number")
     public AuthResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    @PostMapping("/google")
+    @Operation(summary = "Sign in or register using a verified Google ID token")
+    public AuthResponse googleLogin(@Valid @RequestBody GoogleLoginRequest request) {
+        return authService.googleLogin(request);
     }
 
     @PostMapping("/refresh")

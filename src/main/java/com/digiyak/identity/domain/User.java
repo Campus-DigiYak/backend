@@ -154,7 +154,34 @@ public class User {
         if (digits.startsWith("233") && digits.length() == 12) {
             return digits;
         }
+        if (digits.length() == 9 && (digits.startsWith("2") || digits.startsWith("3") || digits.startsWith("5"))) {
+            return "233" + digits;
+        }
         return digits;
+    }
+
+    /** Creates an account authenticated via Google OAuth using a collision-safe placeholder phone until user links one. */
+    public static User createGoogleUser(
+            UUID campusId,
+            String email,
+            String passwordHash,
+            String fullName
+    ) {
+        User user = new User();
+        user.id = UUID.randomUUID();
+        user.campusId = campusId;
+        user.email = email.trim().toLowerCase();
+        user.phone = "g-" + user.id.toString().replace("-", "").substring(0, 14);
+        user.passwordHash = passwordHash;
+        user.fullName = (fullName != null && !fullName.isBlank()) ? fullName.trim() : user.email;
+        user.roles = EnumSet.of(UserRole.CUSTOMER);
+        user.noShowCount = 0;
+        user.allowPostpaid = true;
+        user.verified = true;
+        user.active = true;
+        user.createdAt = Instant.now();
+        user.updatedAt = user.createdAt;
+        return user;
     }
 
     public void addRole(UserRole role) {
@@ -186,6 +213,15 @@ public class User {
         this.noShowCount += 1;
         if (this.noShowCount >= POSTPAID_LOCKOUT_THRESHOLD) {
             this.allowPostpaid = false;
+        }
+    }
+
+    public void updateProfile(String fullName, String phone) {
+        if (fullName != null && !fullName.isBlank()) {
+            this.fullName = fullName.trim();
+        }
+        if (phone != null && !phone.isBlank()) {
+            this.phone = normalizeGhanaPhone(phone);
         }
     }
 

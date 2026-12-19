@@ -73,8 +73,10 @@ digiyak:
             base-url: ${PAYSTACK_BASE_URL:https://api.paystack.co}
             secret-key: ${PAYSTACK_SECRET_KEY:sk_test_replace_me}
             webhook-secret: ${PAYSTACK_WEBHOOK_SECRET:whsec_replace_me}
+    google:
+        client-id: ${GOOGLE_CLIENT_ID:${NEXT_PUBLIC_GOOGLE_CLIENT_ID:}}
     economics:
-        # 1500 bps = 15.00% Digiyak platform fee; remaining 85.00% goes to the student Runner
+        # 1500 bps = 15.00% Digiyak platform fee; remaining 85.00% goes to the Runner
         default-platform-cut-bps: ${DIGIYAK_DEFAULT_PLATFORM_CUT_BPS:1500}
         # Runners owe Digiyak 15% on physical cash runs; cash runs pause once debt exceeds GHS 10.00 (1000 pesewas)
         default-runner-cash-credit-limit-pesewas: ${DIGIYAK_DEFAULT_RUNNER_CASH_CREDIT_LIMIT_PESEWAS:1000}

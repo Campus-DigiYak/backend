@@ -2,6 +2,7 @@ package com.digiyak.identity.api;
 
 import com.digiyak.identity.api.AuthDtos.OptInVendorRequest;
 import com.digiyak.identity.api.AuthDtos.UpdateMomoRequest;
+import com.digiyak.identity.api.AuthDtos.UpdateProfileRequest;
 import com.digiyak.identity.api.AuthDtos.UserProfileResponse;
 import com.digiyak.identity.internal.AuthService;
 import com.digiyak.shared.AuthenticatedUser;
@@ -45,6 +46,15 @@ public class UserProfileController {
             @Valid @RequestBody UpdateMomoRequest request
     ) {
         return authService.updateMomo(user.userId(), request);
+    }
+
+    @PatchMapping("/profile")
+    @Operation(summary = "Update user full name and Ghana phone number")
+    public UserProfileResponse updateProfile(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @Valid @RequestBody UpdateProfileRequest request
+    ) {
+        return authService.updateProfile(user.userId(), request);
     }
 
     @PostMapping("/roles/runner")
